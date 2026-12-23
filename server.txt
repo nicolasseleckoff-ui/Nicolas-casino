@@ -1,0 +1,466 @@
+/* Casino El Faraón + Caja — servidor sin dependencias (solo Node 18+) */
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const zlib = require("zlib");
+const crypto = require("crypto");
+
+const PORT = process.env.PORT || 3000;
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const DATA_FILE = path.join(DATA_DIR, "data.json");
+const PUBLIC = __dirname;
+const MAXMULT = 1000;                       // tope de premio por ficha apostada (anti-trampa)
+const USER_TTL = 60 * 24 * 3600 * 1000;     // sesión jugador: 60 días
+const CAJA_TTL = 12 * 3600 * 1000;          // sesión caja: 12 horas
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+/* ---------- datos ---------- */
+let data = { cajaPin: null, users: {}, sessions: {} };
+try { data = Object.assign(data, JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); } catch (e) {}
+function hashSecret(secret, salt) {
+  salt = salt || crypto.randomBytes(16).toString("hex");
+  return { salt, hash: crypto.scryptSync(String(secret), salt, 32).toString("hex") };
+}
+function checkSecret(secret, rec) {
+  if (!rec) return false;
+  const h = crypto.scryptSync(String(secret), rec.salt, 32);
+  const b = Buffer.from(rec.hash, "hex");
+  return b.length === h.length && crypto.timingSafeEqual(h, b);
+}
+if (!data.cajaPin) {
+  const envPin = process.env.OFICINA_PIN || process.env.CAJA_PIN;
+  data.cajaPin = Object.assign(hashSecret(envPin || "1234"), { isDefault: !envPin });
+}
+let saveTimer = null, dirty = false;
+function persist() {
+  dirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(flush, 250);
+}
+function flush() {
+  saveTimer = null;
+  if (!dirty) return;
+  dirty = false;
+  const tmp = DATA_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.renameSync(tmp, DATA_FILE);
+}
+["SIGINT", "SIGTERM"].forEach(s => process.on(s, () => { flush(); process.exit(0); }));
+persist();
+
+/* ---------- utilidades ---------- */
+const now = () => Date.now();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function newId() { return crypto.randomBytes(6).toString("hex"); }
+function newToken() { return crypto.randomBytes(32).toString("hex"); }
+function clean(s, n) { return String(s == null ? "" : s).replace(/[<>]/g, "").trim().slice(0, n); }
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(body);
+}
+function fail(res, code, msg) { json(res, code, { error: msg }); }
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0, chunks = [];
+    req.on("data", c => { size += c.length; if (size > 100000) { reject(new Error("big")); req.destroy(); } else chunks.push(c); });
+    req.on("end", () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); } catch (e) { reject(e); } });
+    req.on("error", reject);
+  });
+}
+const hits = new Map();
+function limited(req, key, max, windowMs) {
+  const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+  const k = key + "|" + ip, t = now();
+  let h = hits.get(k);
+  if (!h || t - h.t > windowMs) h = { n: 0, t };
+  h.n++; hits.set(k, h);
+  return h.n > max;
+}
+setInterval(() => { const t = now(); for (const [k, v] of hits) if (t - v.t > 3600000) hits.delete(k); }, 600000).unref();
+
+function startSession(role, uid, cid) {
+  const token = newToken();
+  data.sessions[token] = { role, uid: uid || null, cid: cid || null, exp: now() + (role === "user" ? USER_TTL : CAJA_TTL) };
+  persist();
+  return token;
+}
+function auth(req, role) {
+  const h = req.headers["authorization"] || "";
+  let token = h.startsWith("Bearer ") ? h.slice(7) : "";
+  if (!token) { try { token = new URL(req.url, "http://x").searchParams.get("token") || ""; } catch (e) {} }
+  const s = data.sessions[token];
+  if (!s || s.exp < now() || s.role !== role) return null;
+  if (role === "user") { const u = data.users[s.uid]; if (!u) return null; u._token = token; return u; }
+  if (role === "cajero") { const c = data.cajas[s.cid]; if (!c || !c.active) return null; return { caja: c, token }; }
+  return s;
+}
+for (const t of Object.keys(data.sessions)) if (data.sessions[t].exp < now()) delete data.sessions[t];
+
+/* ---------- cajas y libro de movimientos (solo se agrega, nunca se borra) ---------- */
+if (!data.cajas) {
+  data.cajas = {}; data.firstPins = {};
+  for (let i = 1; i <= 10; i++) {
+    const pin = String(crypto.randomInt(1000, 10000)), id = "c" + i;
+    data.cajas[id] = { id, num: i, name: "Caja " + i, pin: hashSecret(pin), active: true, stock: 0, issued: 0, returned: 0,
+      sold: 0, salesCount: 0, paidOut: 0, cashIn: 0, cashOut: 0, cashCollected: 0, lastSaleAt: null, lastArqueo: null, createdAt: now() };
+    data.firstPins[i] = pin;
+  }
+}
+if (!data.ledger) data.ledger = [];
+if (!data.voided) data.voided = {};
+if (!data.chipPrice) data.chipPrice = 1;
+if (!data.nextReceipt) data.nextReceipt = 1;
+persist();
+
+if (!data.oficinaKey) data.oficinaKey = process.env.OFICINA_KEY || crypto.randomBytes(18).toString("hex");
+persist();
+function keyOk(req) {
+  const a = crypto.createHash("sha256").update(String(req.headers["x-oficina-key"] || "")).digest();
+  const b = crypto.createHash("sha256").update(String(process.env.OFICINA_KEY || data.oficinaKey)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+const r2 = x => Math.round(x * 100) / 100;
+const cashOf = c => r2(c.cashIn - c.cashOut - c.cashCollected);
+function record(e) { e.n = data.nextReceipt++; e.t = now(); data.ledger.push(e); return e; }
+function ledgerOut(filter, limit) {
+  const out = [];
+  for (let i = data.ledger.length - 1; i >= 0 && out.length < limit; i--) {
+    const e = data.ledger[i];
+    if (filter(e)) out.push(Object.assign({}, e, { voided: !!data.voided[e.n] }));
+  }
+  return out;
+}
+function cajaPublic(c) {
+  return { id: c.id, num: c.num, name: c.name, active: c.active, stock: c.stock, issued: c.issued, returned: c.returned,
+    sold: c.sold, salesCount: c.salesCount, paidOut: c.paidOut, cashCollected: c.cashCollected, expectedCash: cashOf(c),
+    lastSaleAt: c.lastSaleAt, lastArqueo: c.lastArqueo, price: data.chipPrice };
+}
+function dayStats(since) {
+  const r = {};
+  for (const c of Object.values(data.cajas)) r[c.id] = { sold: 0, count: 0, paidOut: 0, money: 0 };
+  for (let i = data.ledger.length - 1; i >= 0; i--) {
+    const e = data.ledger[i]; if (e.t < since) break;
+    const d = r[e.caja]; if (!d) continue;
+    if (e.type === "venta") { d.sold += e.amount; d.count++; d.money += e.money; }
+    else if (e.type === "retiro") { d.paidOut += e.amount; d.money -= e.money; }
+    else if (e.type === "anulacion") {
+      if (e.refType === "venta") { d.sold -= e.amount; d.count--; d.money -= e.money; }
+      else if (e.refType === "retiro") { d.paidOut -= e.amount; d.money += e.money; }
+    }
+  }
+  for (const d of Object.values(r)) d.money = r2(d.money);
+  return r;
+}
+function applyLoad(c, u, a, type, note) {
+  const price = data.chipPrice, money = r2(a * price);
+  if (type === "carga") {
+    if (a > c.stock) return "A esta caja solo le quedan " + c.stock + " fichas";
+    c.stock -= a; c.sold += a; c.salesCount++; c.lastSaleAt = now(); c.cashIn = r2(c.cashIn + money);
+    u.chips += a; u.totalLoaded += a;
+  } else {
+    if (a > u.chips) return "El jugador solo tiene " + u.chips + " fichas";
+    u.chips -= a; u.totalWithdrawn += a; c.stock += a; c.paidOut += a; c.cashOut = r2(c.cashOut + money);
+  }
+  const e = record({ type: type === "carga" ? "venta" : "retiro", caja: c.id, cajaName: c.name, userId: u.id, userName: u.name, amount: a, price, money,
+    userBalance: u.chips, cajaStock: c.stock, note });
+  u.loads.push({ id: newId(), t: e.t, amount: a, type, note, balance: u.chips, rec: e.n, caja: c.name });
+  persist();
+  return e;
+}
+function killCajaSessions(cid) { for (const t of Object.keys(data.sessions)) if (data.sessions[t].cid === cid) delete data.sessions[t]; }
+
+function publicUser(u) {
+  return {
+    id: u.id, name: u.name, email: u.email, chips: u.chips,
+    loadCount: u.loads.length, totalLoaded: u.totalLoaded,
+    loads: u.loads.slice(-15).reverse().map(l => ({ t: l.t, amount: l.amount, type: l.type, note: l.note }))
+  };
+}
+function cajaUser(u) {
+  return {
+    id: u.id, name: u.name, email: u.email, chips: u.chips,
+    totalLoaded: u.totalLoaded, totalWithdrawn: u.totalWithdrawn, loadCount: u.loads.length,
+    lastLoadAt: u.loads.length ? u.loads[u.loads.length - 1].t : null,
+    createdAt: u.createdAt, lastLogin: u.lastLogin, lastSeen: u.lastSeen,
+    wagered: u.wagered, won: u.won, suspicious: u.suspicious || 0
+  };
+}
+
+/* ---------- estáticos ---------- */
+const cache = {};
+function serveFile(req, res, file) {
+  try {
+    const stat = fs.statSync(file);
+    let c = cache[file];
+    if (!c || c.mtime !== stat.mtimeMs) {
+      const raw = fs.readFileSync(file);
+      c = cache[file] = { mtime: stat.mtimeMs, raw, gz: zlib.gzipSync(raw, { level: 9 }) };
+    }
+    const gz = /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+    res.writeHead(200, Object.assign({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }, gz ? { "Content-Encoding": "gzip" } : {}));
+    res.end(gz ? c.gz : c.raw);
+  } catch (e) { res.writeHead(404); res.end("No encontrado"); }
+}
+
+/* ---------- rutas ---------- */
+async function handle(req, res, scope) {
+  const url = new URL(req.url, "http://x");
+  const p = url.pathname, m = req.method;
+  if (p.startsWith("/api/oficina/")) {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Oficina-Key");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    if (m === "OPTIONS") { res.writeHead(204); return res.end(); }
+    if (scope === "public" && (limited(req, "ofikey", 40, 600000) || !keyOk(req))) { res.writeHead(404); return res.end("No encontrado"); }
+  }
+  if (scope === "public" && p.startsWith("/oficina-")) {
+    const sha = v => crypto.createHash("sha256").update(String(v)).digest();
+    const key = process.env.OFICINA_KEY || data.oficinaKey;
+    if (m !== "GET" || limited(req, "ofipath", 40, 600000) || !crypto.timingSafeEqual(sha(p.slice(9)), sha(key))) { res.writeHead(404); return res.end("No encontrado"); }
+    const html = fs.readFileSync(path.join(PUBLIC, "oficina.html"), "utf8").replace('const PRESET={url:"",key:""};', "const PRESET={url:location.origin,key:" + JSON.stringify(key) + "};");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" });
+    return res.end(html);
+  }
+  const isOfi = p === "/oficina" || p === "/oficina/" || p.startsWith("/api/oficina/");
+  if (scope === "public" && isOfi && !p.startsWith("/api/oficina/")) { res.writeHead(404); return res.end("No encontrado"); }
+  if (scope === "private") {
+    if (m === "GET" && p === "/") { res.writeHead(302, { Location: "/oficina" }); return res.end(); }
+    if (!isOfi) { res.writeHead(404); return res.end("No encontrado"); }
+  }
+
+  if (m === "GET" && (p === "/" || p === "/casino")) return serveFile(req, res, path.join(PUBLIC, fs.existsSync(path.join(PUBLIC, "casino.html")) ? "casino.html" : "casino (1).html"));
+  if (m === "GET" && (p === "/caja" || p === "/caja/")) return serveFile(req, res, path.join(PUBLIC, "caja.html"));
+  if (m === "GET" && (p === "/oficina" || p === "/oficina/")) return serveFile(req, res, path.join(PUBLIC, "oficina.html"));
+  if (m === "GET" && p === "/health") return json(res, 200, { ok: true });
+
+  if (!p.startsWith("/api/")) { res.writeHead(404); return res.end("No encontrado"); }
+  let body = {};
+  if (m === "POST") { try { body = await readBody(req); } catch (e) { return fail(res, 400, "Solicitud inválida"); } }
+
+  /* ===== JUGADORES ===== */
+  if (m === "POST" && p === "/api/register") {
+    if (limited(req, "reg", 10, 3600000)) return fail(res, 429, "Demasiados intentos, probá más tarde");
+    const name = clean(body.name, 18), email = clean(body.email, 80).toLowerCase(), pw = String(body.pw || "");
+    if (name.length < 2) return fail(res, 400, "Ingresá tu nombre o apodo");
+    if (!EMAIL_RE.test(email)) return fail(res, 400, "Ingresá un correo válido");
+    if (pw.length < 4 || pw.length > 100) return fail(res, 400, "La contraseña debe tener al menos 4 caracteres");
+    if (Object.values(data.users).some(u => u.email === email)) return fail(res, 400, "Ese correo ya está registrado");
+    const u = {
+      id: newId(), name, email, pw: hashSecret(pw), chips: 0, stake: 0,
+      createdAt: now(), lastLogin: now(), lastSeen: now(),
+      wagered: 0, won: 0, totalLoaded: 0, totalWithdrawn: 0, loads: [], suspicious: 0
+    };
+    data.users[u.id] = u; persist();
+    return json(res, 200, { token: startSession("user", u.id), user: publicUser(u) });
+  }
+  if (m === "POST" && p === "/api/login") {
+    if (limited(req, "login", 15, 600000)) return fail(res, 429, "Demasiados intentos, probá en unos minutos");
+    const email = clean(body.email, 80).toLowerCase();
+    const u = Object.values(data.users).find(x => x.email === email);
+    if (!u || !checkSecret(body.pw || "", u.pw)) return fail(res, 401, "Correo o contraseña incorrectos");
+    u.lastLogin = now(); u.lastSeen = now(); persist();
+    return json(res, 200, { token: startSession("user", u.id), user: publicUser(u) });
+  }
+  if (m === "GET" && p === "/api/me") {
+    const u = auth(req, "user"); if (!u) return fail(res, 401, "Sesión vencida");
+    u.lastSeen = now(); persist();
+    return json(res, 200, { user: publicUser(u) });
+  }
+  if (m === "POST" && p === "/api/logout") {
+    const u = auth(req, "user"); if (u) { delete data.sessions[u._token]; persist(); }
+    return json(res, 200, { ok: true });
+  }
+  if (m === "POST" && p === "/api/bet") {
+    const u = auth(req, "user"); if (!u) return fail(res, 401, "Sesión vencida");
+    const a = Math.floor(Number(body.amount));
+    if (!(a > 0) || a > 1e9) return fail(res, 400, "Monto inválido");
+    if (a > u.chips) return json(res, 400, { error: "Fichas insuficientes", chips: u.chips });
+    u.chips -= a; u.wagered += a; u.stake = Math.min(1e12, u.stake + a * MAXMULT); u.lastSeen = now(); persist();
+    return json(res, 200, { chips: u.chips });
+  }
+  if (m === "POST" && p === "/api/win") {
+    const u = auth(req, "user"); if (!u) return fail(res, 401, "Sesión vencida");
+    const a = Math.floor(Number(body.amount));
+    if (!(a >= 0) || a > 1e12) return fail(res, 400, "Monto inválido");
+    if (a > u.stake) { u.suspicious = (u.suspicious || 0) + 1; persist(); return json(res, 400, { error: "Premio no válido", chips: u.chips }); }
+    u.stake -= a; u.chips += a; u.won += a; u.lastSeen = now(); persist();
+    return json(res, 200, { chips: u.chips });
+  }
+  if (m === "GET" && p === "/api/ranking") {
+    const u = auth(req, "user"); if (!u) return fail(res, 401, "Sesión vencida");
+    const list = Object.values(data.users).sort((a, b) => b.chips - a.chips).slice(0, 20).map(x => ({ name: x.name, chips: x.chips }));
+    return json(res, 200, { ranking: list });
+  }
+
+  /* ===== rutas compartidas (jugadores) ===== */
+  function commonRoutes(rest) {
+    if (m === "GET" && rest === "users") { json(res, 200, { users: Object.values(data.users).map(cajaUser) }); return true; }
+    const mm = /^user\/([a-f0-9]+)$/.exec(rest);
+    if (m === "GET" && mm) {
+      const u = data.users[mm[1]]; if (!u) { fail(res, 404, "Jugador no encontrado"); return true; }
+      json(res, 200, { user: cajaUser(u), loads: u.loads.slice().reverse() }); return true;
+    }
+    return false;
+  }
+
+  /* ===== CAJEROS: cada uno entra con su número de caja y su PIN ===== */
+  if (m === "POST" && p === "/api/caja/login") {
+    if (limited(req, "cajalogin", 10, 600000)) return fail(res, 429, "Demasiados intentos, probá en unos minutos");
+    const c = Object.values(data.cajas).find(x => x.num === Math.floor(Number(body.num)));
+    if (!c || !checkSecret(body.pin || "", c.pin)) return fail(res, 401, "Caja o PIN incorrecto");
+    if (!c.active) return fail(res, 403, "Esta caja está bloqueada. Hablá con la oficina.");
+    return json(res, 200, { token: startSession("cajero", null, c.id), caja: cajaPublic(c) });
+  }
+  if (p.startsWith("/api/caja/")) {
+    const s = auth(req, "cajero"); if (!s) return fail(res, 401, "Sesión vencida");
+    const c = s.caja, rest = p.slice("/api/caja/".length);
+    if (m === "GET" && rest === "me") return json(res, 200, { caja: cajaPublic(c) });
+    if (commonRoutes(rest)) return;
+    if (m === "GET" && rest === "sales") return json(res, 200, { sales: ledgerOut(e => e.caja === c.id, 100), caja: cajaPublic(c) });
+    if (m === "POST" && rest === "load") {
+      const u = data.users[body.userId]; if (!u) return fail(res, 404, "Jugador no encontrado");
+      const a = Math.floor(Number(body.amount));
+      const type = body.type === "retiro" ? "retiro" : "carga";
+      if (!(a > 0) || a > 100000000) return fail(res, 400, "Monto inválido");
+      const e = applyLoad(c, u, a, type, clean(body.note, 80));
+      if (typeof e === "string") return fail(res, 400, e);
+      return json(res, 200, { user: cajaUser(u), loads: u.loads.slice().reverse(), caja: cajaPublic(c), receipt: e.n });
+    }
+  }
+
+  /* ===== OFICINA: ve y controla todas las cajas ===== */
+  if (m === "POST" && p === "/api/oficina/login") {
+    if (limited(req, "ofilogin", 8, 600000)) return fail(res, 429, "Demasiados intentos, probá en unos minutos");
+    if (!checkSecret(body.pin || "", data.cajaPin)) return fail(res, 401, "PIN incorrecto");
+    return json(res, 200, { token: startSession("oficina"), defaultPin: !!data.cajaPin.isDefault });
+  }
+  if (p.startsWith("/api/oficina/")) {
+    const s = auth(req, "oficina"); if (!s) return fail(res, 401, "Sesión vencida");
+    const rest = p.slice("/api/oficina/".length);
+    if (commonRoutes(rest)) return;
+
+    if (m === "GET" && rest === "overview") {
+      const st = dayStats(Number(url.searchParams.get("since")) || 0);
+      let circulating = 0, players = 0, stockTotal = 0, soldToday = 0, moneyToday = 0, cashTotal = 0;
+      for (const u of Object.values(data.users)) { circulating += u.chips; players++; }
+      const cajas = Object.values(data.cajas).sort((a, b) => a.num - b.num).map(c => {
+        const d = st[c.id]; stockTotal += c.stock; soldToday += d.sold; moneyToday += d.money; cashTotal += cashOf(c);
+        return Object.assign(cajaPublic(c), { today: d });
+      });
+      return json(res, 200, { cajas, price: data.chipPrice, defaultPin: !!data.cajaPin.isDefault, firstPins: data.firstPins || null,
+        totals: { circulating, players, stockTotal, soldToday, moneyToday: r2(moneyToday), cashTotal: r2(cashTotal) } });
+    }
+    if (m === "GET" && rest === "ledger") {
+      const cj = url.searchParams.get("caja"), since = Number(url.searchParams.get("since")) || 0;
+      const lim = Math.min(500, Number(url.searchParams.get("limit")) || 100);
+      return json(res, 200, { entries: ledgerOut(e => (!cj || e.caja === cj) && e.t >= since, lim) });
+    }
+    if (m === "POST" && rest === "pins-seen") { delete data.firstPins; persist(); return json(res, 200, { ok: true }); }
+    if (m === "POST" && rest === "price") {
+      const pr = Number(body.price); if (!(pr > 0) || pr > 1e9) return fail(res, 400, "Precio inválido");
+      data.chipPrice = r2(pr); persist(); return json(res, 200, { ok: true, price: data.chipPrice });
+    }
+    let mm = /^caja\/(c\d+)\/(stock|cash|arqueo|pin|settings)$/.exec(rest);
+    if (m === "POST" && mm) {
+      const c = data.cajas[mm[1]]; if (!c) return fail(res, 404, "Caja no encontrada");
+      const act = mm[2], note = clean(body.note, 80);
+      if (act === "stock") {
+        const a = Math.floor(Number(body.amount));
+        if (!(a > 0) || a > 1e12) return fail(res, 400, "Cantidad inválida");
+        if (body.type === "recoger") {
+          if (a > c.stock) return fail(res, 400, "La caja solo tiene " + c.stock + " fichas");
+          c.stock -= a; c.returned += a;
+          record({ type: "recogida", caja: c.id, cajaName: c.name, amount: a, cajaStock: c.stock, note });
+        } else {
+          c.stock += a; c.issued += a;
+          record({ type: "entrega", caja: c.id, cajaName: c.name, amount: a, cajaStock: c.stock, note });
+        }
+      } else if (act === "cash") {
+        const a = r2(Number(body.amount)); if (!(a > 0) || a > 1e12) return fail(res, 400, "Monto inválido");
+        c.cashCollected = r2(c.cashCollected + a);
+        record({ type: "recaudo", caja: c.id, cajaName: c.name, money: a, expected: cashOf(c), note });
+      } else if (act === "arqueo") {
+        const counted = r2(Number(body.counted)); if (!(counted >= 0) || counted > 1e12) return fail(res, 400, "Monto inválido");
+        const expected = cashOf(c), diff = r2(counted - expected);
+        c.lastArqueo = { t: now(), expected, counted, diff };
+        record({ type: "arqueo", caja: c.id, cajaName: c.name, expected, counted, diff, note });
+      } else if (act === "pin") {
+        const np = body.pin ? String(body.pin) : String(crypto.randomInt(1000, 10000));
+        if (np.length < 4) return fail(res, 400, "El PIN debe tener al menos 4 caracteres");
+        c.pin = hashSecret(np); killCajaSessions(c.id); persist();
+        return json(res, 200, { ok: true, pin: np });
+      } else if (act === "settings") {
+        if (body.name != null) { const nm = clean(body.name, 20); if (nm.length < 2) return fail(res, 400, "Nombre muy corto"); c.name = nm; }
+        if (body.active != null) { c.active = !!body.active; if (!c.active) killCajaSessions(c.id); }
+      }
+      persist();
+      return json(res, 200, { ok: true, caja: cajaPublic(c) });
+    }
+    if (m === "POST" && rest === "void") {
+      const n = Math.floor(Number(body.n)), e = data.ledger[n - 1];
+      if (!e || e.n !== n || (e.type !== "venta" && e.type !== "retiro")) return fail(res, 404, "Comprobante no encontrado");
+      if (data.voided[n]) return fail(res, 400, "Ese comprobante ya está anulado");
+      const u = data.users[e.userId], c = data.cajas[e.caja];
+      if (!u || !c) return fail(res, 404, "No se encontró el jugador o la caja");
+      if (e.type === "venta") {
+        if (u.chips < e.amount) return fail(res, 400, "El jugador ya usó esas fichas, no se puede anular");
+        u.chips -= e.amount; u.totalLoaded -= e.amount;
+        c.stock += e.amount; c.sold -= e.amount; c.salesCount--; c.cashIn = r2(c.cashIn - e.money);
+        u.loads.push({ id: newId(), t: now(), amount: e.amount, type: "retiro", note: "Anulación #" + n, balance: u.chips, rec: null, caja: c.name });
+      } else {
+        if (c.stock < e.amount) return fail(res, 400, "La caja ya no tiene esas fichas, no se puede anular");
+        u.chips += e.amount; u.totalWithdrawn -= e.amount;
+        c.stock -= e.amount; c.paidOut -= e.amount; c.cashOut = r2(c.cashOut - e.money);
+        u.loads.push({ id: newId(), t: now(), amount: e.amount, type: "carga", note: "Anulación #" + n, balance: u.chips, rec: null, caja: c.name });
+      }
+      data.voided[n] = true;
+      record({ type: "anulacion", caja: c.id, cajaName: c.name, userId: u.id, userName: u.name, amount: e.amount, money: e.money, ref: n, refType: e.type, note: clean(body.note, 80) });
+      persist();
+      return json(res, 200, { ok: true });
+    }
+    mm = /^user\/([a-f0-9]+)\/password$/.exec(rest);
+    if (m === "POST" && mm) {
+      const u = data.users[mm[1]]; if (!u) return fail(res, 404, "Jugador no encontrado");
+      const pw = String(body.pw || "");
+      if (pw.length < 4) return fail(res, 400, "La contraseña debe tener al menos 4 caracteres");
+      u.pw = hashSecret(pw);
+      for (const t of Object.keys(data.sessions)) if (data.sessions[t].uid === u.id) delete data.sessions[t];
+      persist();
+      return json(res, 200, { ok: true });
+    }
+    if (m === "POST" && rest === "pin") {
+      if (!checkSecret(body.old || "", data.cajaPin)) return fail(res, 400, "El PIN actual no es correcto");
+      const np = String(body.pin || "");
+      if (np.length < 4) return fail(res, 400, "El PIN nuevo debe tener al menos 4 caracteres");
+      data.cajaPin = Object.assign(hashSecret(np), { isDefault: false }); persist();
+      return json(res, 200, { ok: true });
+    }
+    if (m === "GET" && rest === "export.csv") {
+      const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+      const rows = [["Comprobante", "Fecha", "Caja", "Tipo", "Jugador", "Fichas", "Dinero", "Saldo jugador", "Stock caja", "Nota", "Anulado"].map(q).join(",")];
+      for (const e of data.ledger)
+        rows.push([e.n, new Date(e.t).toISOString(), e.cajaName, e.type, e.userName, e.amount, e.money, e.userBalance, e.cajaStock, e.note, data.voided[e.n] ? "SI" : ""].map(q).join(","));
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=movimientos.csv" });
+      return res.end("\ufeff" + rows.join("\n"));
+    }
+  }
+  return fail(res, 404, "No encontrado");
+}
+
+const onErr = (res, e) => { console.error(e); if (!res.headersSent) fail(res, 500, "Error del servidor"); };
+/* Puerta pública: casino y cajas. NO tiene la oficina. */
+http.createServer((req, res) => { handle(req, res, "public").catch(e => onErr(res, e)); }).listen(PORT, () => {
+  console.log("Casino:  http://localhost:" + PORT + "/");
+  console.log("Caja:    http://localhost:" + PORT + "/caja");
+});
+/* Puerta privada: solo la oficina. Por defecto solo se abre desde este mismo equipo (127.0.0.1). */
+const OFI_PORT = process.env.OFICINA_PORT || 3001, OFI_HOST = process.env.OFICINA_HOST || "127.0.0.1";
+http.createServer((req, res) => { handle(req, res, "private").catch(e => onErr(res, e)); }).listen(OFI_PORT, OFI_HOST, () => {
+  console.log("Oficina (PRIVADA): http://" + (OFI_HOST === "127.0.0.1" ? "localhost" : OFI_HOST) + ":" + OFI_PORT + "/");
+  console.log("Datos en: " + DATA_FILE);
+  console.log("ENLACE SECRETO DE LA OFICINA (solo con el PIN): TU-DIRECCION/oficina-" + (process.env.OFICINA_KEY || data.oficinaKey));
+  console.log("CLAVE SECRETA DE LA OFICINA (para el archivo oficina-privada.html): " + (process.env.OFICINA_KEY || data.oficinaKey));
+  if (data.firstPins) { console.log("PINs iniciales de las cajas (también se ven en la Oficina):"); for (const k of Object.keys(data.firstPins)) console.log("  Caja " + k + ": " + data.firstPins[k]); }
+});

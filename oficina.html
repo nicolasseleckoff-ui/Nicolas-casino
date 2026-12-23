@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Oficina — El Faraón</title>
+<style>
+:root{--bg:#0a121b;--card:#13212e;--line:#1f3347;--gold:#ffd24a;--gold2:#e8a91c;--tx:#eef3f8;--mu:#8ea3b7;--grn:#34d27b;--red:#ff6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:40px}
+button,input,select{font:inherit;color:inherit}
+button{background:#1b3046;border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer;font-weight:700}
+button:active{transform:scale(.97)}
+input,select{width:100%;background:#0a131c;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;outline:none}
+input:focus,select:focus{border-color:var(--gold2)}
+.gold{background:linear-gradient(135deg,#ffe27a,#e8a91c);color:#241800;border:none}
+.red{background:#5a1d26;border-color:#8a2c3a}
+.wrap{max-width:720px;margin:0 auto;padding:14px}
+.hd{position:sticky;top:0;z-index:5;background:#0b141ee8;border-bottom:1px solid var(--line)}
+.hd .in{max-width:720px;margin:0 auto;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.logo{font-weight:900;font-style:italic;color:var(--gold);font-size:20px}
+.logo small{display:block;font-style:normal;font-weight:600;color:var(--mu);font-size:11px;letter-spacing:2px}
+.row{display:flex;align-items:center;gap:8px}
+.sp{justify-content:space-between}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.stat span{display:block;color:var(--mu);font-size:12px}
+.stat b{display:block;font-size:22px;margin-top:4px;color:var(--gold)}
+.user{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:8px}
+.user .n{font-weight:800}
+.user .e{color:var(--mu);font-size:12px;word-break:break-all}
+.user .m{display:flex;justify-content:space-between;margin-top:8px;font-size:13px;color:var(--mu)}
+.user .m b{color:var(--gold)}
+.warn{background:#3a2a08;border:1px solid #8a6a12;color:#ffe9a8;border-radius:12px;padding:10px 12px;margin-top:12px;font-size:13px}
+.err{color:var(--red);font-size:13px;min-height:18px;margin:6px 0}
+.sheet{position:fixed;inset:0;background:#000b;z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet>div{background:#0f1b27;border:1px solid var(--line);border-radius:20px 20px 0 0;width:100%;max-width:720px;max-height:92vh;overflow:auto;padding:16px 16px 28px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chips button{padding:8px 12px;font-size:13px}
+.h{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}
+.h small{color:var(--mu)}
+.pos{color:var(--grn);font-weight:800}.neg{color:var(--red);font-weight:800}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;margin:10px 0}
+.kv span{color:var(--mu);display:block;font-size:11px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0e2a1b;border:1px solid var(--grn);color:#c9ffe0;padding:12px 18px;border-radius:14px;z-index:50;font-weight:700}
+.tabs{display:flex;gap:6px;margin-top:12px}.tabs button{flex:1}.tabs .on{background:linear-gradient(135deg,#ffe27a,#e8a91c);color:#241800;border:none}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}.cj{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:8px}.cj .m{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;font-size:12px;color:var(--mu)}.cj .m b{display:block;color:var(--tx);font-size:15px}.tag{display:inline-block;font-size:11px;background:#3a1620;color:#ffb3bd;border-radius:8px;padding:2px 6px;margin-left:6px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const $=s=>document.querySelector(s);
+const fmt=n=>Math.floor(n||0).toLocaleString("es-AR");
+const money=n=>"$"+(Math.round((n||0)*100)/100).toLocaleString("es-AR");
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dt=t=>t?new Date(t).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
+const startOfDay=()=>{const d=new Date();d.setHours(0,0,0,0);return d.getTime()};
+const SG=k=>{try{return sessionStorage.getItem(k)}catch(e){return null}},SS=(k,v)=>{try{sessionStorage.setItem(k,v)}catch(e){}},SR=k=>{try{sessionStorage.removeItem(k)}catch(e){}};
+let TOKEN=SG("ofi_token")||"",tab="cajas",ov=null,users=[],feed=[],feedCaja="",selC=null,cEntries=[],selU=null,uLoads=[],err="",ferr="",q="",timer=null,defaultPin=false;
+/* >>> Para entrar solo con el PIN: poné acá la dirección de tu servidor y tu clave, entre las comillas <<< */
+const PRESET={url:"",key:""};
+const IS_FILE=!/^https?:$/.test(location.protocol);
+const REMOTE=IS_FILE||!!PRESET.key;
+let CFG=null;try{CFG=JSON.parse(localStorage.getItem("ofi_cfg")||sessionStorage.getItem("ofi_cfg")||"null")}catch(e){}
+if(PRESET.url&&PRESET.key)CFG=PRESET;
+const BASE=()=>REMOTE&&CFG?CFG.url.replace(/\/+$/,""):"";
+const KEYH=()=>REMOTE&&CFG?{"X-Oficina-Key":CFG.key}:{};
+async function api(path,body){
+  let r;try{r=await fetch(BASE()+path,{method:body===undefined?"GET":"POST",headers:Object.assign({"Content-Type":"application/json","Authorization":"Bearer "+TOKEN},KEYH()),body:body===undefined?undefined:JSON.stringify(body)})}
+  catch(e){throw new Error("No se pudo conectar. Revisá la dirección del servidor y tu internet.")}
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok){const e=new Error(r.status===404&&REMOTE?"Dirección o clave incorrecta":(j.error||"El servidor respondió algo inesperado (código "+r.status+"). Revisá la dirección."));e.status=r.status;throw e}return j}
+function saveCfg(){const url=$("#cu").value.trim(),key=$("#ck").value.trim();if(!/^https?:\/\//.test(url)||!key){err="Poné la dirección completa (con https://) y la clave";render();return}
+  CFG={url,key};try{localStorage.setItem("ofi_cfg",JSON.stringify(CFG))}catch(e){}try{sessionStorage.setItem("ofi_cfg",JSON.stringify(CFG))}catch(e){}err="";render()}
+function resetCfg(){CFG=null;try{localStorage.removeItem("ofi_cfg");sessionStorage.removeItem("ofi_cfg")}catch(e){}logout()}
+function toast(t){const d=document.createElement("div");d.className="toast";d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),3000)}
+async function login(){try{const j=await api("/api/oficina/login",{pin:$("#pin").value});TOKEN=j.token;SS("ofi_token",TOKEN);defaultPin=j.defaultPin;err="";await refresh();startTimer()}catch(e){err=e.message;render()}}
+function logout(){TOKEN="";SR("ofi_token");clearInterval(timer);selC=null;selU=null;render()}
+function startTimer(){clearInterval(timer);timer=setInterval(()=>{if(TOKEN&&!selU&&!document.querySelector(".sheet input:focus"))refresh(true)},15000)}
+async function refresh(silent){
+  try{
+    ov=await api("/api/oficina/overview?since="+startOfDay());defaultPin=ov.defaultPin;
+    if(tab==="mov")feed=(await api("/api/oficina/ledger?limit=200"+(feedCaja?"&caja="+feedCaja:""))).entries;
+    if(tab==="jug")users=(await api("/api/oficina/users")).users;
+    if(selC)cEntries=(await api("/api/oficina/ledger?limit=200&caja="+selC)).entries;
+    render()
+  }catch(e){if(e.status===401){logout();err="La sesión venció, ingresá de nuevo";render()}else if(!silent)toast("Sin conexión")}}
+function setTab(t){tab=t;refresh()}
+function cajaById(id){return ov.cajas.find(c=>c.id===id)}
+async function openCaja(id){selC=id;ferr="";cEntries=(await api("/api/oficina/ledger?limit=200&caja="+id)).entries;render()}
+function closeCaja(){selC=null;render()}
+async function act(path,body,msg){try{const j=await api("/api/oficina/"+path,body);ferr="";if(msg)toast(msg);await refresh();return j}catch(e){ferr=e.message;render()}}
+function numv(id){return Number(($("#"+id)||{}).value)}
+function stockAct(type){const a=numv("fa");if(!(a>0)){ferr="Ingresá una cantidad de fichas";render();return}
+  if(!confirm((type==="recoger"?"¿Recoger ":"¿Entregar ")+fmt(a)+" fichas "+(type==="recoger"?"de ":"a ")+cajaById(selC).name+"?"))return;
+  act("caja/"+selC+"/stock",{amount:a,type,note:$("#fn").value},type==="recoger"?"Fichas recogidas":"Fichas entregadas")}
+function cashAct(){const a=numv("fm");if(!(a>0)){ferr="Ingresá el dinero que retirás";render();return}
+  if(!confirm("¿Retirar "+money(a)+" en efectivo de "+cajaById(selC).name+"?"))return;
+  act("caja/"+selC+"/cash",{amount:a,note:$("#fn").value},"Dinero recaudado")}
+async function arqueo(){const v=$("#fm").value;if(v===""){ferr="Ingresá el dinero que contaste";render();return}
+  const j=await act("caja/"+selC+"/arqueo",{counted:Number(v),note:$("#fn").value});
+  if(j){const d=j.caja.lastArqueo.diff;toast(d===0?"✅ Cuadra perfecto":d<0?"❌ Faltan "+money(-d):"⚠️ Sobran "+money(d))}}
+async function newPin(){if(!confirm("¿Generar un PIN nuevo para esta caja? El cajero tendrá que entrar de nuevo."))return;
+  const j=await act("caja/"+selC+"/pin",{});if(j)alert("Nuevo PIN de "+cajaById(selC).name+": "+j.pin+"\n\nAnotalo ahora, no se vuelve a mostrar.")}
+function rename(){const n=prompt("Nombre de la caja:",cajaById(selC).name);if(n)act("caja/"+selC+"/settings",{name:n})}
+function toggle(){const c=cajaById(selC);if(confirm(c.active?"¿Bloquear esta caja? El cajero no podrá vender.":"¿Desbloquear esta caja?"))act("caja/"+selC+"/settings",{active:!c.active})}
+function voidIt(n){const note=prompt("Anular comprobante #"+n+". Motivo:");if(note===null)return;act("void",{n,note},"Comprobante #"+n+" anulado")}
+async function setPrice(){const p=prompt("Precio de cada ficha:",ov.price);if(p)act("price",{price:Number(p)},"Precio actualizado")}
+async function pinsSeen(){await act("pins-seen",{})}
+async function changePin(){const old=prompt("PIN actual de la oficina:");if(!old)return;const pin=prompt("PIN nuevo (mínimo 4):");if(!pin)return;
+  try{await api("/api/oficina/pin",{old,pin});defaultPin=false;toast("🔒 PIN actualizado");render()}catch(e){toast(e.message)}}
+async function csv(){try{const r=await fetch(BASE()+"/api/oficina/export.csv",{headers:Object.assign({Authorization:"Bearer "+TOKEN},KEYH())});if(!r.ok)throw new Error("No se pudo exportar");
+  const b=await r.blob(),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="movimientos.csv";document.body.appendChild(a);a.click();a.remove()}catch(e){toast(e.message)}}
+async function openUser(id){const d=await api("/api/oficina/user/"+id);selU=d.user;uLoads=d.loads;render()}
+async function resetPw(){const pw=prompt("Nueva contraseña para "+selU.name+" (mínimo 4):");if(!pw)return;try{await api("/api/oficina/user/"+selU.id+"/password",{pw});toast("🔑 Contraseña cambiada")}catch(e){toast(e.message)}}
+
+const LBL={venta:"Venta",retiro:"Retiro",entrega:"Fichas entregadas",recogida:"Fichas recogidas",recaudo:"Dinero recaudado",arqueo:"Arqueo",anulacion:"Anulación"};
+function entry(e,showCaja,canVoid){
+  let main=LBL[e.type]||e.type,amt="",cls="";
+  if(e.type==="venta"){amt="+"+fmt(e.amount);cls="pos";main+=" a "+esc(e.userName)+" · "+money(e.money)}
+  else if(e.type==="retiro"){amt="-"+fmt(e.amount);cls="neg";main+=" a "+esc(e.userName)+" · pagó "+money(e.money)}
+  else if(e.type==="entrega"){amt="+"+fmt(e.amount);cls="pos"}
+  else if(e.type==="recogida"){amt="-"+fmt(e.amount);cls="neg"}
+  else if(e.type==="recaudo"){amt=money(e.money);cls="neg"}
+  else if(e.type==="arqueo"){main+=": debía "+money(e.expected)+", contó "+money(e.counted);amt=e.diff===0?"✅ Cuadra":(e.diff<0?"❌ "+money(e.diff):"⚠️ +"+money(e.diff));cls=e.diff<0?"neg":"pos"}
+  else if(e.type==="anulacion"){main+=" de #"+e.ref+" ("+esc(e.refType)+") · "+esc(e.userName);amt=fmt(e.amount)}
+  return '<div class="h" style="'+(e.voided?"opacity:.5":"")+'"><div style="'+(e.voided?"text-decoration:line-through":"")+'">#'+e.n+" · "+dt(e.t)+(showCaja?" · <b>"+esc(e.cajaName)+"</b>":"")+'<br><small>'+main+(e.note?" · "+esc(e.note):"")+(e.voided?" · ANULADO":"")+'</small>'+
+    (canVoid&&!e.voided&&(e.type==="venta"||e.type==="retiro")?' <button style="padding:3px 8px;font-size:11px;margin-top:4px" onclick="voidIt('+e.n+')">Anular</button>':"")+'</div><span class="'+cls+'">'+amt+'</span></div>'}
+
+function render(){
+  const app=$("#app");
+  if(IS_FILE&&!CFG){app.innerHTML='<div class="wrap" style="padding-top:60px"><div class="logo" style="text-align:center;font-size:30px">Oficina El Faraón<small>CONECTAR AL SERVIDOR</small></div><div class="card"><input id="cu" placeholder="Dirección del servidor (https://...)" autocapitalize="off"><input id="ck" placeholder="Clave secreta de la oficina" style="margin-top:10px" autocapitalize="off"><div class="err">'+esc(err)+'</div><button class="gold" style="width:100%" onclick="saveCfg()">Guardar y conectar</button></div></div>';return}
+  if(!TOKEN){app.innerHTML='<div class="wrap" style="padding-top:60px"><div class="logo" style="text-align:center;font-size:30px">Oficina El Faraón<small>CONTROL DE TODAS LAS CAJAS</small></div><div class="card"><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN de la oficina" onkeydown="if(event.key===\'Enter\')login()"><div class="err">'+esc(err)+'</div><button class="gold" style="width:100%" onclick="login()">Entrar</button></div>'+(IS_FILE?'<div style="text-align:center;margin-top:12px"><button onclick="resetCfg()" style="font-size:12px">Cambiar servidor</button></div>':"")+'</div>';return}
+  if(!ov){app.innerHTML='<div class="wrap" style="text-align:center;padding-top:60px;color:var(--mu)">Cargando…</div>';return}
+  let h='<div class="hd"><div class="in"><div class="logo">Oficina<small>EL FARAÓN</small></div><div class="row"><button onclick="refresh()">🔄</button><button onclick="csv()">⬇️</button><button onclick="changePin()">🔒</button><button onclick="logout()">Salir</button></div></div></div><div class="wrap">';
+  if(defaultPin)h+='<div class="warn">⚠️ Estás usando el PIN de fábrica (1234). Cambialo ya con el botón 🔒.</div>';
+  h+='<div class="tabs">'+[["cajas","🏦 Cajas"],["mov","🧾 Movimientos"],["jug","👤 Jugadores"]].map(t=>'<button class="'+(tab===t[0]?"on":"")+'" onclick="setTab(\''+t[0]+'\')">'+t[1]+'</button>').join("")+'</div>';
+  if(tab==="cajas")h+=tabCajas();else if(tab==="mov")h+=tabMov();else h+=tabJug();
+  h+='</div>';if(selC)h+=cajaSheet();if(selU)h+=userSheet();
+  const keep=document.activeElement&&document.activeElement.id==="q"?$("#q").selectionStart:null;
+  app.innerHTML=h;if(keep!==null){const i=$("#q");if(i){i.focus();i.setSelectionRange(keep,keep)}}
+  if(tab==="jug")ulist()}
+function tabCajas(){
+  const t=ov.totals;
+  let h='<div class="grid"><div class="stat"><span>Vendido hoy (fichas)</span><b>'+fmt(t.soldToday)+'</b></div><div class="stat"><span>Dinero neto hoy</span><b>'+money(t.moneyToday)+'</b></div>'+
+   '<div class="stat"><span>Dinero que debe haber en cajas</span><b>'+money(t.cashTotal)+'</b></div><div class="stat"><span>Fichas en poder de jugadores</span><b>'+fmt(t.circulating)+'</b></div></div>'+
+   '<div class="row sp" style="margin-top:12px;color:var(--mu);font-size:13px"><span>Cada ficha vale <b style="color:var(--gold)">'+money(ov.price)+'</b></span><button onclick="setPrice()" style="padding:6px 10px">Cambiar precio</button></div>';
+  if(ov.firstPins)h+='<div class="warn"><b>PINs iniciales de las cajas</b> (solo se muestran esta vez; después podés generar uno nuevo por caja):<br>'+Object.keys(ov.firstPins).map(k=>"Caja "+k+": <b>"+ov.firstPins[k]+"</b>").join(" · ")+'<br><button class="gold" style="margin-top:8px" onclick="pinsSeen()">Ya los anoté</button></div>';
+  h+=ov.cajas.map(c=>{const a=c.lastArqueo;
+    return '<button class="cj" onclick="openCaja(\''+c.id+'\')"><div class="row sp"><span class="n"><span class="dot" style="background:'+(c.active?"var(--grn)":"var(--red)")+'"></span><b>'+esc(c.name)+'</b>'+(c.active?"":'<span class="tag">bloqueada</span>')+'</span><b style="color:var(--gold)">'+fmt(c.stock)+' fichas</b></div>'+
+    '<div class="m"><span>Vendió hoy<b>'+fmt(c.today.sold)+' ('+c.today.count+' ventas)</b></span><span>Dinero que debe tener<b>'+money(c.expectedCash)+'</b></span>'+
+    '<span>Última venta<b>'+(c.lastSaleAt?dt(c.lastSaleAt):"Nunca")+'</b></span><span>Último arqueo<b style="color:'+(a?(a.diff<0?"var(--red)":a.diff>0?"var(--gold)":"var(--grn)"):"var(--mu)")+'">'+(a?(a.diff===0?"Cuadró":(a.diff<0?"Faltó ":"Sobró ")+money(Math.abs(a.diff))):"Sin hacer")+'</b></span></div></button>'}).join("");
+  return h}
+function tabMov(){
+  return '<div class="row" style="margin-top:12px"><select onchange="feedCaja=this.value;refresh()"><option value="">Todas las cajas</option>'+ov.cajas.map(c=>'<option value="'+c.id+'"'+(feedCaja===c.id?" selected":"")+'>'+esc(c.name)+'</option>').join("")+'</select></div><div class="card">'+
+   (feed.length?feed.map(e=>entry(e,true,true)).join(""):'<div style="color:var(--mu);font-size:13px">Todavía no hay movimientos.</div>')+'</div>'}
+function tabJug(){return '<div class="row" style="margin-top:12px"><input id="q" placeholder="🔍 Buscar por nombre o correo" value="'+esc(q)+'" oninput="q=this.value;ulist()"></div><div id="list"></div>'}
+function ulist(){const t=q.trim().toLowerCase();const l=users.filter(u=>!t||u.name.toLowerCase().includes(t)||u.email.includes(t)).sort((a,b)=>b.chips-a.chips);
+  $("#list").innerHTML=l.length?l.map(u=>'<button class="user" onclick="openUser(\''+u.id+'\')"><div class="row sp"><span class="n">👤 '+esc(u.name)+(u.suspicious?'<span class="tag">revisar</span>':"")+'</span><b style="color:var(--gold)">'+fmt(u.chips)+' fichas</b></div><div class="e">'+esc(u.email)+'</div><div class="m"><span>Compró: <b>'+fmt(u.totalLoaded)+'</b> ('+u.loadCount+')</span><span>Apostó: <b>'+fmt(u.wagered)+'</b></span></div></button>').join(""):'<div class="card" style="color:var(--mu);text-align:center">No hay jugadores.</div>'}
+function cajaSheet(){
+  const c=cajaById(selC);if(!c)return"";
+  return '<div class="sheet" onclick="closeCaja()"><div onclick="event.stopPropagation()"><div class="row sp"><b style="font-size:20px">🏦 '+esc(c.name)+(c.active?"":' <span class="tag">bloqueada</span>')+'</b><button onclick="closeCaja()">✕</button></div>'+
+   '<div class="kv"><div><span>Fichas que le quedan</span><b>'+fmt(c.stock)+'</b></div><div><span>Dinero que debe tener</span><b>'+money(c.expectedCash)+'</b></div>'+
+   '<div><span>Fichas entregadas / recogidas</span><b>'+fmt(c.issued)+' / '+fmt(c.returned)+'</b></div><div><span>Vendidas / retiradas (total)</span><b>'+fmt(c.sold)+' / '+fmt(c.paidOut)+'</b></div>'+
+   '<div><span>Dinero ya recaudado</span><b>'+money(c.cashCollected)+'</b></div><div><span>Última venta</span><b>'+dt(c.lastSaleAt)+'</b></div></div>'+
+   '<div class="card"><b>Fichas y dinero</b><input id="fa" type="number" inputmode="numeric" placeholder="Cantidad de fichas" style="margin-top:10px"><div class="chips">'+[1000,5000,10000,50000].map(n=>'<button onclick="$(\'#fa\').value='+n+'">'+fmt(n)+'</button>').join("")+'</div>'+
+   '<div class="row"><button class="gold" style="flex:1" onclick="stockAct(\'entregar\')">📤 Entregar fichas</button><button style="flex:1" onclick="stockAct(\'recoger\')">📥 Recoger fichas</button></div>'+
+   '<input id="fm" type="number" inputmode="decimal" placeholder="Dinero en $" style="margin-top:12px"><input id="fn" maxlength="80" placeholder="Nota (opcional)" style="margin-top:8px"><div class="err">'+esc(ferr)+'</div>'+
+   '<div class="row"><button style="flex:1" onclick="arqueo()">🧮 Arqueo (contar dinero)</button><button style="flex:1" onclick="cashAct()">💵 Retirar efectivo</button></div>'+
+   '<div style="color:var(--mu);font-size:12px;margin-top:8px">Arqueo: escribí cuánto dinero contaste en la caja y el sistema te dice si cuadra con lo que se vendió.</div></div>'+
+   '<div class="row" style="margin-top:12px"><button style="flex:1" onclick="newPin()">🔑 PIN nuevo</button><button style="flex:1" onclick="rename()">✏️ Nombre</button><button class="'+(c.active?"red":"")+'" style="flex:1" onclick="toggle()">'+(c.active?"⛔ Bloquear":"✅ Activar")+'</button></div>'+
+   '<div class="card"><b>Todo lo que pasó en esta caja</b><div style="margin-top:6px">'+(cEntries.length?cEntries.map(e=>entry(e,false,true)).join(""):'<div style="color:var(--mu);font-size:13px">Sin movimientos.</div>')+'</div></div></div></div>'}
+function userSheet(){const u=selU;
+  return '<div class="sheet" onclick="selU=null;render()"><div onclick="event.stopPropagation()"><div class="row sp"><div><b style="font-size:20px">👤 '+esc(u.name)+'</b><div style="color:var(--mu);font-size:12px">'+esc(u.email)+'</div></div><button onclick="selU=null;render()">✕</button></div>'+
+   '<div class="card" style="text-align:center"><span style="color:var(--mu);font-size:12px">Saldo</span><div style="font-size:34px;font-weight:900;color:var(--gold)">'+fmt(u.chips)+'</div></div>'+
+   '<div class="kv"><div><span>Compró en total</span><b>'+fmt(u.totalLoaded)+'</b></div><div><span>Apostado</span><b>'+fmt(u.wagered)+'</b></div><div><span>Ganado</span><b>'+fmt(u.won)+'</b></div><div><span>Última conexión</span><b>'+dt(u.lastSeen)+'</b></div></div>'+
+   '<div class="card"><b>Historial</b><div style="margin-top:6px">'+(uLoads.length?uLoads.map(l=>'<div class="h"><div>'+dt(l.t)+(l.rec?" · #"+l.rec:"")+'<br><small>'+esc(l.caja||"")+" "+esc(l.note||"")+' · saldo '+fmt(l.balance)+'</small></div><span class="'+(l.type==="carga"?"pos":"neg")+'">'+(l.type==="carga"?"+":"-")+fmt(l.amount)+'</span></div>').join(""):'<div style="color:var(--mu);font-size:13px">Sin movimientos.</div>')+'</div></div>'+
+   '<button style="width:100%;margin-top:12px" onclick="resetPw()">🔑 Cambiar contraseña del jugador</button></div></div>'}
+if(TOKEN){refresh().then(startTimer)}else render();
+</script>
+</body>
+</html>

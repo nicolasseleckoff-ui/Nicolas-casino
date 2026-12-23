@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Caja — El Faraón</title>
+<style>
+:root{--bg:#0a121b;--card:#13212e;--line:#1f3347;--gold:#ffd24a;--gold2:#e8a91c;--tx:#eef3f8;--mu:#8ea3b7;--grn:#34d27b;--red:#ff6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:40px}
+button,input,select{font:inherit;color:inherit}
+button{background:#1b3046;border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer;font-weight:700}
+button:active{transform:scale(.97)}
+input,select{width:100%;background:#0a131c;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;outline:none}
+input:focus,select:focus{border-color:var(--gold2)}
+.gold{background:linear-gradient(135deg,#ffe27a,#e8a91c);color:#241800;border:none}
+.red{background:#5a1d26;border-color:#8a2c3a}
+.wrap{max-width:720px;margin:0 auto;padding:14px}
+.hd{position:sticky;top:0;z-index:5;background:#0b141ee8;border-bottom:1px solid var(--line)}
+.hd .in{max-width:720px;margin:0 auto;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.logo{font-weight:900;font-style:italic;color:var(--gold);font-size:20px}
+.logo small{display:block;font-style:normal;font-weight:600;color:var(--mu);font-size:11px;letter-spacing:2px}
+.row{display:flex;align-items:center;gap:8px}
+.sp{justify-content:space-between}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.stat span{display:block;color:var(--mu);font-size:12px}
+.stat b{display:block;font-size:22px;margin-top:4px;color:var(--gold)}
+.user{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:8px}
+.user .n{font-weight:800}
+.user .e{color:var(--mu);font-size:12px;word-break:break-all}
+.user .m{display:flex;justify-content:space-between;margin-top:8px;font-size:13px;color:var(--mu)}
+.user .m b{color:var(--gold)}
+.warn{background:#3a2a08;border:1px solid #8a6a12;color:#ffe9a8;border-radius:12px;padding:10px 12px;margin-top:12px;font-size:13px}
+.err{color:var(--red);font-size:13px;min-height:18px;margin:6px 0}
+.sheet{position:fixed;inset:0;background:#000b;z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet>div{background:#0f1b27;border:1px solid var(--line);border-radius:20px 20px 0 0;width:100%;max-width:720px;max-height:92vh;overflow:auto;padding:16px 16px 28px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chips button{padding:8px 12px;font-size:13px}
+.h{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}
+.h small{color:var(--mu)}
+.pos{color:var(--grn);font-weight:800}.neg{color:var(--red);font-weight:800}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;margin:10px 0}
+.kv span{color:var(--mu);display:block;font-size:11px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0e2a1b;border:1px solid var(--grn);color:#c9ffe0;padding:12px 18px;border-radius:14px;z-index:50;font-weight:700}
+.tag{display:inline-block;font-size:11px;background:#3a1620;color:#ffb3bd;border-radius:8px;padding:2px 6px;margin-left:6px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+if(!/^https?:$/.test(location.protocol)){
+  document.addEventListener("DOMContentLoaded",function(){
+    document.body.innerHTML='<div style="max-width:420px;margin:60px auto;padding:20px;font-family:system-ui;color:#eef3f8;background:#13212e;border:1px solid #e8a91c;border-radius:16px;text-align:center"><div style="font-size:40px">🔌</div><h2 style="color:#ffd24a;margin:8px 0">Falta encender el servidor</h2><p style="color:#8ea3b7;line-height:1.5">Esta página no se puede abrir desde los archivos del teléfono. Tenés que abrirla desde la dirección del servidor, por ejemplo <b style="color:#fff">http://localhost:3000</b> o la dirección web donde lo subas.</p><p style="color:#8ea3b7;font-size:13px">Mirá el archivo LEEME.txt del zip.</p></div>';
+  });
+}
+</script>
+<script>
+const $ = s => document.querySelector(s);
+const fmt = n => Math.floor(n||0).toLocaleString("es-AR");
+const money = n => "$" + (Math.round((n||0)*100)/100).toLocaleString("es-AR");
+const esc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dt = t => t ? new Date(t).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"}) : "—";
+let TOKEN = sessionStorage.getItem("cajero_token") || "";
+let caja = null, users = [], q = "", sort = "recent", sel = null, selLoads = [], sales = null, err = "", ferr = "", timer = null;
+
+async function api(path, body){
+  const r = await fetch(path, {method: body === undefined ? "GET" : "POST",
+    headers: {"Content-Type":"application/json","Authorization":"Bearer "+TOKEN},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+  let j = {}; try{ j = await r.json(); }catch(e){}
+  if(!r.ok){ const e = new Error(j.error || "Error"); e.status = r.status; throw e; }
+  return j;
+}
+function toast(t){ const d = document.createElement("div"); d.className="toast"; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),3000); }
+
+async function login(){
+  try{
+    const j = await api("/api/caja/login", {num: $("#num").value, pin: $("#pin").value});
+    TOKEN = j.token; sessionStorage.setItem("cajero_token", TOKEN); caja = j.caja; err = "";
+    await refresh(); startTimer();
+  }catch(e){ err = e.message; render(); }
+}
+function logout(){ TOKEN=""; sessionStorage.removeItem("cajero_token"); clearInterval(timer); sel=null; sales=null; render(); }
+function startTimer(){ clearInterval(timer); timer = setInterval(()=>{ if(TOKEN && !sel && !sales) refresh(true); }, 15000); }
+async function refresh(silent){
+  try{
+    const [u, m] = await Promise.all([api("/api/caja/users"), api("/api/caja/me")]);
+    users = u.users; caja = m.caja;
+    if(silent && document.activeElement && document.activeElement.id === "q") { head(); list(); } else render();
+  }catch(e){ if(e.status===401){ logout(); err="La sesión venció, ingresá de nuevo"; render(); } else if(!silent){ toast("Sin conexión"); } }
+}
+function filtered(){
+  const t = q.trim().toLowerCase();
+  const by = {recent:(a,b)=>b.createdAt-a.createdAt, saldo:(a,b)=>b.chips-a.chips, name:(a,b)=>a.name.localeCompare(b.name)}[sort];
+  return users.filter(u => !t || u.name.toLowerCase().includes(t) || u.email.includes(t)).sort(by);
+}
+async function openUser(id){ try{ const d = await api("/api/caja/user/"+id); sel = d.user; selLoads = d.loads; ferr=""; render(); }catch(e){ toast(e.message); } }
+function closeUser(){ sel = null; render(); }
+function quick(n){ $("#amt").value = n; }
+async function doLoad(type){
+  const amount = parseInt($("#amt").value, 10), note = $("#note").value;
+  if(!(amount > 0)){ ferr = "Ingresá una cantidad válida"; render(); return; }
+  const txt = type==="retiro" ? "¿Descontar "+fmt(amount)+" fichas a "+sel.name+" (le pagás "+money(amount*caja.price)+")?" : "¿Vender "+fmt(amount)+" fichas a "+sel.name+" por "+money(amount*caja.price)+"?";
+  if(!confirm(txt)) return;
+  try{
+    const j = await api("/api/caja/load", {userId: sel.id, amount, type, note});
+    sel = j.user; selLoads = j.loads; caja = j.caja; ferr = "";
+    toast("✅ Comprobante #"+j.receipt+" · "+(type==="carga"?"vendiste ":"descontaste ")+fmt(amount)+" fichas");
+    users = (await api("/api/caja/users")).users; render();
+  }catch(e){ ferr = e.message; render(); }
+}
+async function openSales(){ try{ const d = await api("/api/caja/sales"); sales = d.sales; caja = d.caja; render(); }catch(e){ toast(e.message); } }
+function closeSales(){ sales = null; render(); }
+
+function head(){
+  const el = $("#cajahead"); if(!el) return;
+  el.innerHTML = '<div class="stat"><span>Fichas que te quedan</span><b>'+fmt(caja.stock)+'</b></div><div class="stat"><span>Dinero que deberías tener</span><b>'+money(caja.expectedCash)+'</b></div>' +
+    '<div class="stat"><span>Vendiste (total)</span><b>'+fmt(caja.sold)+'</b></div><div class="stat"><span>Ficha = </span><b>'+money(caja.price)+'</b></div>';
+}
+function render(){
+  const app = $("#app");
+  if(!TOKEN){
+    app.innerHTML = '<div class="wrap" style="padding-top:60px"><div class="logo" style="text-align:center;font-size:30px">Caja El Faraón<small>PANEL DEL CAJERO</small></div>' +
+      '<div class="card"><input id="num" type="number" inputmode="numeric" placeholder="Número de caja (1 a 10)">' +
+      '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN de tu caja" style="margin-top:10px" onkeydown="if(event.key===\'Enter\')login()">' +
+      '<div class="err">'+esc(err)+'</div><button class="gold" style="width:100%" onclick="login()">Entrar</button></div></div>';
+    return;
+  }
+  let h = '<div class="hd"><div class="in"><div class="logo">'+esc(caja?caja.name:"Caja")+'<small>EL FARAÓN</small></div><div class="row">' +
+    '<button onclick="openSales()">🧾 Mis ventas</button><button onclick="refresh()">🔄</button><button onclick="logout()">Salir</button></div></div></div><div class="wrap">';
+  if(caja && caja.stock < 1) h += '<div class="warn">⚠️ Te quedaste sin fichas. Pedile más a la oficina.</div>';
+  h += '<div class="grid" id="cajahead"></div>';
+  h += '<div class="row" style="margin-top:14px"><input id="q" placeholder="🔍 Buscar jugador por nombre o correo" value="'+esc(q)+'" oninput="q=this.value;list()">' +
+    '<select id="sort" style="width:auto" onchange="sort=this.value;list()">' +
+    [["recent","Nuevos"],["saldo","Saldo"],["name","Nombre"]].map(o=>'<option value="'+o[0]+'"'+(sort===o[0]?' selected':'')+'>'+o[1]+'</option>').join("") + '</select></div>';
+  h += '<div id="list"></div></div>';
+  if(sel) h += sheet(); else if(sales) h += salesSheet();
+  app.innerHTML = h; head(); list();
+}
+function list(){
+  const l = filtered();
+  $("#list").innerHTML = l.length ? l.map(u =>
+    '<button class="user" onclick="openUser(\''+u.id+'\')"><div class="row sp"><span class="n">👤 '+esc(u.name)+'</span><b style="color:var(--gold)">'+fmt(u.chips)+' fichas</b></div>' +
+    '<div class="e">'+esc(u.email)+'</div><div class="m"><span>Compró: <b>'+fmt(u.totalLoaded)+'</b> ('+u.loadCount+')</span><span>Alta: '+dt(u.createdAt)+'</span></div></button>'
+  ).join("") : '<div class="card" style="color:var(--mu);text-align:center">Todavía no hay jugadores registrados.</div>';
+}
+function sheet(){
+  const u = sel;
+  return '<div class="sheet" onclick="closeUser()"><div onclick="event.stopPropagation()">' +
+    '<div class="row sp"><div><b style="font-size:20px">👤 '+esc(u.name)+'</b><div style="color:var(--mu);font-size:12px;word-break:break-all">'+esc(u.email)+'</div></div><button onclick="closeUser()">✕</button></div>' +
+    '<div class="card" style="text-align:center"><span style="color:var(--mu);font-size:12px">Saldo del jugador</span><div style="font-size:34px;font-weight:900;color:var(--gold)">'+fmt(u.chips)+'</div></div>' +
+    '<div class="card"><b>Vender fichas</b> <small style="color:var(--mu)">(te quedan '+fmt(caja.stock)+')</small><input id="amt" type="number" inputmode="numeric" placeholder="Cantidad de fichas" style="margin-top:10px">' +
+    '<div class="chips">'+[100,500,1000,5000,10000].map(n=>'<button onclick="quick('+n+')">'+fmt(n)+'</button>').join("")+'</div>' +
+    '<input id="note" maxlength="80" placeholder="Nota (opcional)"><div class="err">'+esc(ferr)+'</div>' +
+    '<div class="row"><button class="gold" style="flex:2" onclick="doLoad(\'carga\')">➕ Vender</button><button class="red" style="flex:1" onclick="doLoad(\'retiro\')">➖ Descontar</button></div></div>' +
+    '<div class="card"><b>Historial del jugador</b><div style="margin-top:6px">' +
+    (selLoads.length ? selLoads.map(l=>'<div class="h"><div>'+dt(l.t)+(l.rec?' · #'+l.rec:'')+'<br><small>'+esc(l.caja||"")+' '+esc(l.note||"")+' · saldo '+fmt(l.balance)+'</small></div><span class="'+(l.type==="carga"?'pos':'neg')+'">'+(l.type==="carga"?'+':'-')+fmt(l.amount)+'</span></div>').join("") : '<div style="color:var(--mu);font-size:13px;padding:8px 0">Sin movimientos.</div>') +
+    '</div></div></div></div>';
+}
+function salesSheet(){
+  return '<div class="sheet" onclick="closeSales()"><div onclick="event.stopPropagation()"><div class="row sp"><b style="font-size:20px">🧾 Mis comprobantes</b><button onclick="closeSales()">✕</button></div><div class="card">' +
+    (sales.length ? sales.map(e=>'<div class="h" style="'+(e.voided?'opacity:.5;text-decoration:line-through':'')+'"><div>#'+e.n+' · '+dt(e.t)+'<br><small>'+esc(e.userName||"")+' · '+esc(e.type)+'</small></div><span class="'+(e.type==="venta"?'pos':'neg')+'">'+(e.type==="venta"?'+':'-')+fmt(e.amount)+'</span></div>').join("") : '<div style="color:var(--mu);font-size:13px">Todavía no hiciste ventas.</div>') +
+    '</div></div></div>';
+}
+if(TOKEN){ refresh().then(startTimer); } else render();
+</script>
+</body>
+</html>
